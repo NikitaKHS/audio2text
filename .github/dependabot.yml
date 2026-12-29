@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
+    ignore:
+      # Проверки идут без видеокарты и requirements-gpu.txt не ставят: обновлять вручную.
+      - dependency-name: "nvidia-*"
+      # Задана только нижняя граница, поднимать нечего.
+      - dependency-name: "transformers"
 
   - package-ecosystem: github-actions
     directory: "/"

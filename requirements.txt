@@ -1,8 +1,8 @@
 faster-whisper==1.2.1
 # av 19 убрал metadata_errors, который вызывает faster-whisper 1.2.1 при декодировании
 av>=17,<19
-tqdm==4.69.0
+tqdm==4.70.2
 customtkinter==6.0.0
-sounddevice==0.5.2
+sounddevice==0.5.6
 python-docx==1.2.0
-tkinterdnd2==0.4.3
+tkinterdnd2==0.7.0

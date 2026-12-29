@@ -4,13 +4,16 @@ cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" call setup.bat
 if errorlevel 1 goto :error
 
-".venv\Scripts\python.exe" -c "from importlib.metadata import version; assert (version('faster-whisper'), version('tqdm'), version('customtkinter'), version('python-docx'), version('sounddevice')) == ('1.2.1', '4.69.0', '6.0.0', '1.2.0', '0.5.2') and int(version('av').split('.')[0]) < 19" >nul 2>nul
+rem Installed packages must match the requirements files, otherwise setup.bat updates them.
+set "CHECK=import sys; from importlib.metadata import version; from packaging.requirements import Requirement; lines = (line.split('#')[0].strip() for line in open(sys.argv[1], encoding='utf-8')); assert all(r.specifier.contains(version(r.name)) for r in map(Requirement, filter(None, lines)))"
+
+".venv\Scripts\python.exe" -c "%CHECK%" requirements.txt >nul 2>nul
 if errorlevel 1 call setup.bat
 if errorlevel 1 goto :error
 
 where nvidia-smi >nul 2>nul
 if not errorlevel 1 (
-  ".venv\Scripts\python.exe" -c "from importlib.metadata import version; assert (version('nvidia-cublas-cu12'), version('nvidia-cuda-nvrtc-cu12'), version('nvidia-cudnn-cu12')) == ('12.9.2.10', '12.9.86', '9.24.0.43')" >nul 2>nul
+  ".venv\Scripts\python.exe" -c "%CHECK%" requirements-gpu.txt >nul 2>nul
   if errorlevel 1 call setup.bat
   if errorlevel 1 goto :error
 )
