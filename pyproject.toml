@@ -18,7 +18,7 @@ dependencies = [
     "av>=17,<19",
     "tqdm==4.69.0",
     "customtkinter==6.0.0",
-    "sounddevice==0.5.2",
+    "sounddevice==0.5.6",
     "python-docx==1.2.0",
     "tkinterdnd2==0.4.3",
 ]
