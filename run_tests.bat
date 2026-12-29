@@ -4,7 +4,7 @@ cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" call setup.bat
 if errorlevel 1 goto :error
 
-".venv\Scripts\python.exe" -c "from importlib.metadata import version; assert (version('faster-whisper'), version('tqdm'), version('customtkinter')) == ('1.2.1', '4.69.0', '6.0.0')" >nul 2>nul
+".venv\Scripts\python.exe" -c "from importlib.metadata import version; assert (version('faster-whisper'), version('tqdm'), version('customtkinter'), version('python-docx'), version('sounddevice')) == ('1.2.1', '4.69.0', '6.0.0', '1.2.0', '0.5.2') and int(version('av').split('.')[0]) < 19" >nul 2>nul
 if errorlevel 1 call setup.bat
 if errorlevel 1 goto :error
 

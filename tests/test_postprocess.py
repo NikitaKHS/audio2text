@@ -1,8 +1,6 @@
 """Тесты постобработки."""
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from a2t_lib.postprocess import (
     Segment,
@@ -11,7 +9,6 @@ from a2t_lib.postprocess import (
     is_live_spam,
     is_single_word_spam,
     keep_legitimate_context,
-    parse_transcript_file,
     remove_loops,
     segments_to_srt,
     segments_to_txt,
@@ -67,12 +64,25 @@ class TestPostprocess(unittest.TestCase):
 
     def test_legitimate_answer_kept_in_clean(self):
         segments = [
-            Segment(10, 12, "Чего боялся?"),
-            Segment(12, 13, "Умереть."),
+            Segment(10, 12, "Что говорят на прощание?"),
+            Segment(12, 13, "Спасибо."),
         ]
         cleaned, _ = clean_segments(segments)
         self.assertEqual(len(cleaned), 2)
-        self.assertEqual(cleaned[1].text, "Умереть.")
+        self.assertEqual(cleaned[1].text, "Спасибо.")
+
+    def test_looped_hint_is_removed_only_when_whisper_is_unsure(self):
+        looped = ", ".join(["Закваска", "ржаная мука", "тмин"] * 5)
+        cleaned, log = clean_segments([Segment(0, 20, looped, no_speech_prob=0.9)])
+        self.assertEqual(cleaned, [])
+        self.assertIn("зацикленный список", "".join(log))
+        # Считать вслух по кругу может и человек.
+        cleaned, log = clean_segments([Segment(0, 20, looped)])
+        self.assertEqual(len(cleaned), 1)
+        self.assertIn("Сохранено для проверки", "".join(log))
+        listed = "мука, вода, соль, тмин, мёд, солод, дрожжи, масло, изюм, сыр"
+        cleaned, _ = clean_segments([Segment(0, 20, listed, no_speech_prob=0.9)])
+        self.assertEqual(len(cleaned), 1)
 
     def test_segments_to_srt_format(self):
         segs = [Segment(0, 1.5, "Тест")]
@@ -85,26 +95,6 @@ class TestPostprocess(unittest.TestCase):
         segs = [Segment(0, 1, "Привет")]
         txt = segments_to_txt(segs)
         self.assertIn("[00:00:00.000 -> 00:00:01.000] Привет", txt)
-
-    def test_parse_transcript_file(self):
-        content = (
-            "[00:00:01.000 -> 00:00:02.000] Первая реплика\n\n"
-            "[00:00:03.000 -> 00:00:04.000] Вторая реплика"
-        )
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            suffix=".txt",
-            delete=False,
-            encoding="utf-8",
-        ) as f:
-            f.write(content)
-            path = Path(f.name)
-        try:
-            segs = parse_transcript_file(path)
-            self.assertEqual(len(segs), 2)
-            self.assertEqual(segs[0].text, "Первая реплика")
-        finally:
-            path.unlink(missing_ok=True)
 
     def test_is_single_word_spam(self):
         self.assertTrue(is_single_word_spam("Спасибо."))

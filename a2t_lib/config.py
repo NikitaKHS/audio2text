@@ -91,8 +91,9 @@ PRESETS: dict[str, dict] = {
         ),
     },
     "fast": {
-        "description": "Быстро — distil-large-v3, int8",
-        "model": "distil-large-v3",
+        # distil-large-v3 обучен только на английском и не подходит для русской речи.
+        "description": "Быстро — large-v3-turbo, int8, любой язык",
+        "model": "large-v3-turbo",
         "compute_type": "int8_float16",
         "params": TranscribeParams(
             beam_size=3,
@@ -102,6 +103,12 @@ PRESETS: dict[str, dict] = {
         ),
     },
 }
+
+
+def whisper_language(code: str) -> str | None:
+    """Код языка для Whisper; None — определить по началу записи."""
+    code = code.strip().lower()
+    return None if code == "auto" else code
 
 
 @dataclass

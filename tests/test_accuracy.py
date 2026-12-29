@@ -9,7 +9,7 @@ class TestAccuracy(unittest.TestCase):
         self.assertEqual(text_agreement("Всё, хорошо!", "все хорошо"), 1.0)
 
     def test_text_agreement_detects_different_hypotheses(self):
-        self.assertLess(text_agreement("происходит в стране", "мы во сне"), 0.5)
+        self.assertLess(text_agreement("поезд идёт в горы", "мы на кухне"), 0.5)
 
     def test_manual_correction_is_limited_by_time_and_text(self):
         segments = [

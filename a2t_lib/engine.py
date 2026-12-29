@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from a2t_lib.checkpoint import TranscriptionCheckpoint, checkpoint_metadata
-from a2t_lib.config import TranscribeConfig
+from a2t_lib.config import TranscribeConfig, whisper_language
+from a2t_lib.diarize import DiarizationOptions, apply_diarization
+from a2t_lib.dictionary import apply_dictionary, load_dictionary
 from a2t_lib.hardware import configure_cuda_runtime
 from a2t_lib.postprocess import (
     Segment,
@@ -128,7 +130,7 @@ def _write_text(path: Path, content: str) -> None:
 def _build_transcribe_kwargs(config: TranscribeConfig) -> dict:
     p = config.params
     kwargs: dict = {
-        "language": config.language,
+        "language": whisper_language(config.language),
         "beam_size": p.beam_size,
         "best_of": p.best_of,
         "patience": p.patience,
@@ -165,14 +167,19 @@ def transcribe_file(
     log: LogFn | None = None,
     progress: ProgressFn | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    diarization: DiarizationOptions | None = None,
+    dictionary_path: Path | None = None,
 ) -> dict[str, Path]:
     """
     Один файл от начала до конца.
 
     model можно передать снаружи (тесты). log/progress — для GUI.
     cancel_check вызывается на каждом сегменте; бросает InterruptedError.
+    diarization — опциональное разделение по говорящим для final txt/srt/plain.
+    dictionary_path — глобальный словарь замен для итоговых файлов (raw не меняется).
     """
     config.validate(check_audio=True)
+    dictionary = load_dictionary(dictionary_path)
     audio = config.audio_path.expanduser().resolve()
     config.audio_path = audio
 
@@ -358,16 +365,34 @@ def transcribe_file(
         final_segments = raw_segments
         _write_text(paths["log_txt"], "# Постобработка отключена пользователем\n")
 
+    if dictionary:
+        final_segments, dictionary_log = apply_dictionary(final_segments, dictionary)
+        previous = paths["log_txt"].read_text(encoding="utf-8").rstrip()
+        _write_text(
+            paths["log_txt"],
+            previous + "\n\n# Глобальный словарь\n" + "\n".join(dictionary_log) + "\n",
+        )
+        _log(log, dictionary_log[-1])
+
     header = f"# Транскрипт | {audio.name} | preset={config.preset}\n"
-    _write_text(paths["final_txt"], segments_to_txt(final_segments, header))
+    speakers = apply_diarization(
+        audio, final_segments, diarization, header=header, log=log, cancel_check=cancel_check
+    )
+    _write_text(
+        paths["final_txt"], speakers.txt if speakers else segments_to_txt(final_segments, header)
+    )
     _log(log, f"Сохранено: {paths['final_txt'].name}")
 
     if config.save_srt:
-        _write_text(paths["final_srt"], segments_to_srt(final_segments))
+        _write_text(
+            paths["final_srt"], speakers.srt if speakers else segments_to_srt(final_segments)
+        )
         _log(log, f"Сохранено: {paths['final_srt'].name}")
 
     if config.save_plain:
-        _write_text(paths["final_plain"], segments_to_plain(final_segments))
+        _write_text(
+            paths["final_plain"], speakers.plain if speakers else segments_to_plain(final_segments)
+        )
         _log(log, f"Сохранено: {paths['final_plain'].name}")
 
     if config.save_review:

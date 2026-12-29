@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=COMPUTE_TYPES,
         default="default",
     )
-    p.add_argument("--language", default="ru")
+    p.add_argument("--language", default="ru", help="Код языка (ru, en, …) или auto")
     p.add_argument("--beam-size", type=int)
     p.add_argument("--best-of", type=int)
     p.add_argument("--no-speech-threshold", type=float)
@@ -70,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Проверить конфигурацию без загрузки модели и транскрибации",
     )
+    p.add_argument("--dictionary", type=Path, help="JSON глобального словаря замен")
     p.add_argument("--debug", action="store_true", help="Показать traceback при ошибке")
     return p
 
@@ -176,7 +177,7 @@ def main() -> None:
         # Тяжёлый ML runtime не нужен для --help, --list-presets и проверки JSON.
         from a2t_lib.engine import transcribe_file
 
-        transcribe_file(cfg)
+        transcribe_file(cfg, dictionary_path=args.dictionary)
     except KeyboardInterrupt:
         print("\nПрервано.", file=sys.stderr)
         sys.exit(130)

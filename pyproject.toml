@@ -4,23 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "audio2text-local"
-version = "2.0.0"
-description = "Локальная транскрибация через Whisper GPU и GigaAM-v3 RNNT+CTC"
+version = "3.0.0"
+description = "Локальная расшифровка разговоров: GigaAM и Whisper, разделение голосов, команды для терминала и MCP"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [
     { name = "NikitaKHS" },
 ]
-keywords = ["speech-to-text", "whisper", "gigaam", "russian", "transcription"]
+keywords = ["speech-to-text", "whisper", "gigaam", "russian", "transcription", "diarization", "mcp"]
 dependencies = [
     "faster-whisper==1.2.1",
+    "av>=17,<19",
     "tqdm==4.69.0",
     "customtkinter==6.0.0",
+    "sounddevice==0.5.2",
+    "python-docx==1.2.0",
+    "tkinterdnd2==0.4.3",
 ]
 
 [project.scripts]
 audio2text = "transcribe_cli:main"
+a2t = "a2t:main"
 audio2text-gui = "transcribe_gui:main"
 audio2text-accuracy = "transcribe_accuracy:main"
 
@@ -36,12 +41,16 @@ gpu-windows = [
     "nvidia-cudnn-cu12==9.24.0.43",
 ]
 accuracy = [
-    "gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@559d88d6b72541412743929f633a6ae7c9950b85",
+    "transformers>=5.22",
+    "gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@323ca6982c2238f9a7dd728e769dce09e1bcb908",
+]
+diarization = [
+    "pyannote.audio==4.0.7",
 ]
 
 [tool.setuptools]
 packages = ["a2t_lib"]
-py-modules = ["transcribe_cli", "transcribe_gui", "transcribe_accuracy"]
+py-modules = ["a2t", "transcribe_cli", "transcribe_gui", "transcribe_accuracy"]
 
 [tool.ruff]
 target-version = "py310"

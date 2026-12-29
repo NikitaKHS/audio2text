@@ -1,4 +1,4 @@
-"""Обнаружение GPU и рекомендации без загрузки модели Whisper."""
+"""Обнаружение GPU, проверка её занятости и рекомендации без загрузки модели."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import ctypes
 import os
 import subprocess
 import sys
+import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -151,25 +153,116 @@ def detect_gpus() -> list[GpuInfo]:
     return gpus
 
 
-def hardware_summary(gpus: list[GpuInfo] | None = None) -> str:
-    detected = detect_gpus() if gpus is None else gpus
-    if not detected:
-        return "GPU не найден · будет использован CPU"
-    return " | ".join(gpu.summary() for gpu in detected)
+# ── Занята ли видеокарта ─────────────────────────────────────────────────────
+
+# Доля полной мощности: игра — от 30 % и выше, видео в браузере и рабочий стол — до 5 %.
+BUSY_UTILIZATION = 15
+# Память под вычисления сверх самих весов: пакет из восьми фрагментов по 22 с. По замерам
+# уходит 0,7–1,1 ГБ. Большой запас вреден: на карте с 8 ГБ задание ждало бы зря, а если
+# памяти всё же не хватит, пакет уменьшится сам.
+WORKING_MEMORY_MB = 1_500
+WEIGHTS_MARGIN = 1.1
+# В меню и на загрузке уровня игра почти не грузит видеокарту, поэтому одного
+# спокойного замера мало.
+FREE_CHECKS = 3
+QUICK_CHECKS = 3
+FREE_CHECK_PAUSE_S = 20.0
 
 
-def vram_warning(model: str, compute_type: str, gpu: GpuInfo | None) -> str | None:
-    """Возвращает понятное предупреждение для заведомо рискованной конфигурации."""
-    if gpu is None or not gpu.memory_total_mb:
+@dataclass(frozen=True)
+class GpuLoad:
+    # Процент от полной мощности, а не от текущей частоты (см. gpu_load).
+    utilization: int
+    memory_free_mb: int
+    memory_total_mb: int
+
+
+def gpu_load(index: int = 0) -> GpuLoad | None:
+    """Текущая загрузка видеокарты; None — NVIDIA нет или драйвер не ответил.
+
+    Драйвер считает загрузку от текущей частоты: в покое карта работает на 240 МГц из
+    3100, и обычный рабочий стол показывает 20–50 %. Поэтому загрузка умножается на долю
+    частоты.
+    """
+    command = [
+        "nvidia-smi",
+        f"--id={index}",
+        "--query-gpu=utilization.gpu,memory.free,memory.total,clocks.sm,clocks.max.sm",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=True,
+            creationflags=_creation_flags(),
+        )
+        fields = [part.strip() for part in result.stdout.split(",")]
+        used, free, total = (int(part) for part in fields[:3])
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if model.startswith("large") and compute_type == "float32" and gpu.memory_total_mb < 10240:
+    try:
+        clock, full = int(fields[3]), int(fields[4])
+        used = round(used * min(1.0, clock / full))
+    except (IndexError, ValueError, ZeroDivisionError):
+        pass  # старый драйвер частоту не сообщает
+    return GpuLoad(used, free, total)
+
+
+def memory_needed_mb(weights_mb: Iterable[int]) -> int:
+    """Сколько видеопамяти нужно моделям, загруженным одновременно."""
+    return int(sum(weights_mb) * WEIGHTS_MARGIN) + WORKING_MEMORY_MB
+
+
+def gpu_busy_reason(need_mb: int = WORKING_MEMORY_MB, load: GpuLoad | None = None) -> str:
+    """Почему сейчас не стоит занимать видеокарту; пустая строка — можно запускать."""
+    load = load or gpu_load()
+    if load is None:
+        return ""
+    if load.utilization >= BUSY_UTILIZATION:
+        return f"видеокарта занята другой программой на {load.utilization}%"
+    # На карте, где моделям не хватит памяти никогда, ждать бессмысленно.
+    if load.memory_free_mb < need_mb <= load.memory_total_mb:
         return (
-            f"Для {model} в float32 обычно требуется больше 10 ГБ VRAM, "
-            f"а доступно {gpu.memory_total_gb:.0f} ГБ. Выберите float16 или пресет «Надёжный»."
+            f"свободно {load.memory_free_mb / 1024:.1f} ГБ видеопамяти, "
+            f"нужно около {need_mb / 1024:.1f} ГБ"
         )
-    if model.startswith("large") and compute_type == "float16" and gpu.memory_total_mb < 5120:
-        return (
-            f"Для {model} в float16 может не хватить {gpu.memory_total_gb:.0f} ГБ VRAM. "
-            "Выберите int8_float16 или модель medium."
-        )
-    return None
+    return ""
+
+
+def wait_for_gpu(
+    need_mb: int = WORKING_MEMORY_MB,
+    *,
+    log: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    pause: Callable[[float], None] = time.sleep,
+) -> None:
+    """Ждёт, пока видеокарта освободится (закончится игра). Отмена — InterruptedError."""
+    # Нагрузку только что закончившегося задания драйвер показывает ещё пару секунд.
+    for _ in range(QUICK_CHECKS):
+        if not gpu_busy_reason(need_mb):
+            return
+        pause(2.0)
+    free = 0
+    shown = ""
+    while True:
+        if cancel_check and cancel_check():
+            raise InterruptedError("Ожидание видеокарты отменено")
+        reason = gpu_busy_reason(need_mb)
+        if not reason:
+            free += 1
+            if free >= FREE_CHECKS:
+                return
+        else:
+            free = 0
+            if log and not shown:
+                log(f"Жду видеокарту: {reason}")
+            shown = reason
+        for _ in range(int(FREE_CHECK_PAUSE_S)):
+            if cancel_check and cancel_check():
+                raise InterruptedError("Ожидание видеокарты отменено")
+            pause(1.0)

@@ -7,11 +7,6 @@ from dataclasses import dataclass
 
 from a2t_lib.timestamps import format_ts, ts_srt
 
-TS_RE = re.compile(
-    r"\[(\d{2}):(\d{2}):(\d{2}\.\d+) -> (\d{2}):(\d{2}):(\d{2}\.\d+)\]\s*(.*)",
-    re.DOTALL,
-)
-
 # одно слово, которое Whisper часто печатает сотнями раз на тишине
 SINGLE_WORD_SPAM = {
     "умереть",
@@ -22,7 +17,6 @@ SINGLE_WORD_SPAM = {
 }
 
 STRUCTURAL_JUNK_REASONS = {
-    "зацикленные hotwords",
     "повторяющийся фрагмент",
     "зацикленное слово",
 }
@@ -31,11 +25,6 @@ JUNK_PHRASES = re.compile(
     r"(спасибо за просмотр|subscrib|субтитр|amara\.org|doram|"
     r"продолжение следует|не забудьте подписаться|"
     r"thanks for watching|please subscribe)",
-    re.I,
-)
-
-HOTWORD_SPAM = re.compile(
-    r"(?:слово|пример)(?:,\s*(?:слово|пример)){4,}",
     re.I,
 )
 
@@ -59,10 +48,6 @@ class Segment:
     text: str
     avg_logprob: float = 0.0
     no_speech_prob: float = 0.0
-
-
-def parse_ts(h: str, m: str, s: str) -> float:
-    return int(h) * 3600 + int(m) * 60 + float(s)
 
 
 def norm(text: str) -> str:
@@ -104,14 +89,22 @@ def is_junk(seg: Segment) -> tuple[bool, str]:
         return True, "пустой сегмент"
     if JUNK_PHRASES.search(text):
         return True, "типичная галлюцинация Whisper"
-    if HOTWORD_SPAM.search(text):
-        return True, "зацикленные hotwords"
     if len(text) < 80 and text.count(",") > 8 and len(set(text.split(","))) < 4:
         return True, "повторяющийся фрагмент"
     words = text.split()
     if len(words) >= 6 and len(set(w.lower() for w in words)) <= 2:
         return True, "зацикленное слово"
     return False, ""
+
+
+def is_looped_list(text: str) -> bool:
+    """Whisper застрял на подсказке: короткие слова через запятую идут по кругу."""
+    items = [norm(item) for item in text.split(",")]
+    return (
+        len(items) >= 10
+        and len(set(items)) * 3 <= len(items)
+        and max(len(item.split()) for item in items) <= 3
+    )
 
 
 def is_live_spam(text: str, repeat_streak: int, threshold: int = 3) -> bool:
@@ -156,6 +149,8 @@ def clean_segments(
                 continue
 
         junk, reason = is_junk(seg)
+        if not junk and is_looped_list(seg.text):
+            junk, reason = True, "зацикленный список"
         low_confidence = seg.avg_logprob < -0.55 or seg.no_speech_prob > 0.6
         if junk and (reason in STRUCTURAL_JUNK_REASONS or low_confidence):
             removed += 1
@@ -188,28 +183,6 @@ def clean_segments(
     if kept:
         log.append(f"Покрытие: {format_ts(kept[0].start)} — {format_ts(kept[-1].end)}\n")
     return kept, log
-
-
-def parse_transcript_file(path) -> list[Segment]:
-    """Читает наш формат [HH:MM:SS -> HH:MM:SS] text."""
-    from pathlib import Path
-
-    segments: list[Segment] = []
-    for block in Path(path).read_text(encoding="utf-8").strip().split("\n\n"):
-        block = block.strip()
-        if not block or block.startswith("#"):
-            continue
-        m = TS_RE.match(block)
-        if not m:
-            continue
-        segments.append(
-            Segment(
-                parse_ts(m.group(1), m.group(2), m.group(3)),
-                parse_ts(m.group(4), m.group(5), m.group(6)),
-                m.group(7).strip(),
-            )
-        )
-    return segments
 
 
 def segments_to_txt(segments: list[Segment], header: str = "") -> str:
